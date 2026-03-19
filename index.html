@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>Gargantua - Simulation</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;600;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --accent: #ff4400;
+            --glass: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.15);
+        }
+        body { margin: 0; background-color: #000; overflow: hidden; font-family: 'Montserrat', sans-serif; color: white; }
+        
+        #header { position: absolute; top: 40px; left: 40px; pointer-events: none; z-index: 10; }
+        h1 { font-size: 24px; font-weight: 800; letter-spacing: 12px; text-transform: uppercase; margin: 0; color: var(--accent); text-shadow: 0 0 20px rgba(255, 68, 0, 0.5); }
+        .line { width: 60px; height: 2px; background: white; margin: 15px 0; opacity: 0.5; }
+        .status { font-size: 10px; letter-spacing: 3px; text-transform: uppercase; opacity: 0.6; font-weight: 300; }
+
+        #ui-layout { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 20px; z-index: 10; }
+        .ui-group { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .label { font-size: 9px; letter-spacing: 4px; text-transform: uppercase; opacity: 0.5; }
+        
+        #controls, #mode-panel { 
+            display: flex; gap: 5px; background: var(--glass); padding: 5px; border: 1px solid var(--glass-border); backdrop-filter: blur(15px); 
+        }
+        
+        .btn { 
+            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--glass-border); color: white; padding: 12px 20px; 
+            cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: 2px; transition: all 0.3s; border-radius: 2px;
+            opacity: 0.6; text-transform: uppercase;
+        }
+        
+        .btn:hover { opacity: 1; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.5); }
+        .btn.active { opacity: 1; background: white; color: black; border-color: white; }
+
+        #audio-container { position: absolute; bottom: 40px; right: 40px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; z-index: 10; }
+        #audio-btn.playing { border-color: var(--accent); color: var(--accent); background: rgba(255, 68, 0, 0.1); opacity: 1; }
+
+        /* Nametag Styling */
+        .nametag {
+            position: absolute; font-weight: 800; font-size: 8px; letter-spacing: 2px; text-transform: uppercase;
+            pointer-events: none; text-shadow: 0 0 5px rgba(0,0,0,1); white-space: nowrap; transform: translate(-50%, -100%);
+        }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <h1>Gargantua</h1>
+    <div class="line"></div>
+    <div class="status">Project : Rizky Jihad</div>
+</div>
+
+<div id="ui-layout">
+    <div class="ui-group">
+        <div class="label">Celestial Bodies</div>
+        <div id="mode-panel">
+            <button id="planet-toggle" class="btn active" onclick="togglePlanets()">Planets: ON</button>
+        </div>
+    </div>
+    <div class="ui-group">
+        <div class="label">Temporal Velocity</div>
+        <div id="controls">
+            <button class="btn" onclick="setTimeScale(0.5, this)">0.5x</button>
+            <button class="btn active" onclick="setTimeScale(1, this)">1.0x</button>
+            <button class="btn" onclick="setTimeScale(2, this)">2.0x</button>
+            <button class="btn" onclick="setTimeScale(4, this)">4.0x</button>
+        </div>
+    </div>
+</div>
+
+<div id="audio-container">
+    <div class="label">Music - Detach</div>
+    <button id="audio-btn" class="btn" onclick="toggleAudio()">Play Audio</button>
+    <audio id="bg-music" loop><source src="space-ambient.mp3" type="audio/mpeg"></audio>
+</div>
+
+<div id="nametag-container"></div>
+
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- STATES ---
+    window.currentTimeScale = 1;
+    window.planetsVisible = true;
+    let targetPlanet = null; // Planet we are currently following
+    const planets = [];
+    const nametags = [];
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+
+    // --- UI HELPERS ---
+    window.setTimeScale = (val, btn) => {
+        window.currentTimeScale = val;
+        document.querySelectorAll('#controls .btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+    };
+
+    window.togglePlanets = () => {
+        window.planetsVisible = !window.planetsVisible;
+        const toggleBtn = document.getElementById('planet-toggle');
+        toggleBtn.innerText = window.planetsVisible ? "Planets: ON" : "Planets: OFF";
+        toggleBtn.classList.toggle('active');
+        planets.forEach(p => { 
+            p.mesh.visible = window.planetsVisible; 
+            p.orbitLine.visible = window.planetsVisible; 
+        });
+        nametags.forEach(n => n.el.style.display = window.planetsVisible ? 'block' : 'none');
+        if(!window.planetsVisible) targetPlanet = null;
+    };
+
+    window.toggleAudio = () => {
+        const music = document.getElementById('bg-music');
+        const btn = document.getElementById('audio-btn');
+        if (music.paused) { music.play(); btn.innerText = "Mute Audio"; btn.classList.add('playing'); }
+        else { music.pause(); btn.innerText = "Play Audio"; btn.classList.remove('playing'); }
+    };
+
+    // --- SCENE SETUP ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
+    camera.position.set(0, 150, 450);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+
+    // --- BLACK HOLE & EINSTEIN RING ---
+    const horizonRadius = 60;
+    const blackHole = new THREE.Mesh(new THREE.SphereGeometry(horizonRadius, 64, 64), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+    scene.add(blackHole);
+
+    const einsteinRing = new THREE.Mesh(
+        new THREE.RingGeometry(horizonRadius + 1, horizonRadius + 6, 64),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+    );
+    scene.add(einsteinRing);
+
+    // --- ACCRETION DISK ---
+    const diskCount = 70000;
+    const diskInnerRad = 70;
+    const diskOuterRad = 225; 
+    const diskVertScale = 8;
+    const colorHot = new THREE.Color("#fff4d4");
+    const colorMid = new THREE.Color("#ff4400");
+    const colorEdge = new THREE.Color("#220500");
+
+    const particleData = [];
+    const diskGeo = new THREE.BufferGeometry();
+    const positions = new Float32Array(diskCount * 3);
+    const colors = new Float32Array(diskCount * 3);
+
+    function updateColor(index, r, colAttr) {
+        const t = (r - diskInnerRad) / (diskOuterRad - diskInnerRad);
+        let finalColor = new THREE.Color();
+        if (t < 0.2) finalColor.copy(colorHot).lerp(colorMid, t / 0.2);
+        else finalColor.copy(colorMid).lerp(colorEdge, (t - 0.2) / 0.8);
+        const alpha = Math.pow(1.0 - Math.max(0, Math.min(1, t)), 1.5);
+        colAttr.array[index * 3] = finalColor.r * alpha;
+        colAttr.array[index * 3 + 1] = finalColor.g * alpha;
+        colAttr.array[index * 3 + 2] = finalColor.b * alpha;
+    }
+
+    for (let i = 0; i < diskCount; i++) {
+        const r = diskInnerRad + Math.random() * (diskOuterRad - diskInnerRad);
+        const angle = Math.random() * Math.PI * 2;
+        particleData.push({ 
+            r, angle, 
+            orbitSpeed: 0.001 + Math.random() * 0.003, 
+            driftSpeed: 0.08 + Math.random() * 0.1 
+        });
+        positions[i * 3] = r * Math.cos(angle);
+        positions[i * 3 + 1] = (Math.random() - 0.5) * diskVertScale;
+        positions[i * 3 + 2] = r * Math.sin(angle);
+    }
+
+    diskGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    diskGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mainDisk = new THREE.Points(diskGeo, new THREE.PointsMaterial({ size: 1.4, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending }));
+    scene.add(mainDisk);
+
+    // --- PLANETS & ORBIT LINES ---
+    function createPlanet(name, distance, size, hexColor) {
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 32, 32), new THREE.MeshBasicMaterial({ color: hexColor }));
+        mesh.userData = { name: name };
+        scene.add(mesh);
+
+
+        const segments = 128;
+        const orbitPoints = [];
+        for (let i = 0; i <= segments; i++) {
+            const angle = (i / segments) * Math.PI * 2;
+            orbitPoints.push(new THREE.Vector3(distance * Math.cos(angle), 0, distance * Math.sin(angle)));
+        }
+        const orbitGeo = new THREE.BufferGeometry().setFromPoints(orbitPoints);
+        
+        const orbitLine = new THREE.LineLoop(orbitGeo, new THREE.LineBasicMaterial({ color: hexColor, transparent: true, opacity: 0.15 }));
+        scene.add(orbitLine);
+
+        // Nametag
+        const el = document.createElement('div');
+        el.className = 'nametag';
+        el.innerText = name;
+        el.style.color = `#${hexColor.toString(16).padStart(6, '0')}`;
+        document.getElementById('nametag-container').appendChild(el);
+
+        planets.push({ mesh, distance, angle: Math.random() * Math.PI * 2, speed: 0.15 / Math.sqrt(distance), orbitLine });
+        nametags.push({ el, mesh });
+    }
+
+    createPlanet("Miller", 280, 2.5, 0x77aaff);
+    createPlanet("Mann", 650, 3.5, 0xeeeeee);
+    createPlanet("Edmunds", 1100, 3.2, 0xffccaa);
+
+    // --- INTERACTION FOR FOCUS ---
+    window.addEventListener('click', (e) => {
+        if(e.target.tagName !== 'CANVAS') return;
+
+        mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+        const hits = raycaster.intersectObjects(planets.map(p => p.mesh));
+        if (hits.length > 0) {
+            const clicked = planets.find(p => p.mesh === hits[0].object);
+            if(targetPlanet === clicked) {
+                targetPlanet = null; // Unfocus
+                controls.enabled = true; 
+            } else {
+                targetPlanet = clicked; // Focus
+                controls.enabled = false; 
+            }
+        }
+    });
+
+    // --- STARS ---
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(7000 * 3);
+    for(let i=0; i<21000; i++) starPos[i] = (Math.random() - 0.5) * 6000;
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.7 })));
+
+    // --- ANIMATION LOOP ---
+    function animate() {
+        requestAnimationFrame(animate);
+        const scale = window.currentTimeScale;
+        einsteinRing.lookAt(camera.position);
+
+        // Disk Animation Logic
+        const posAttr = mainDisk.geometry.attributes.position;
+        const colAttr = mainDisk.geometry.attributes.color;
+
+        for (let i = 0; i < diskCount; i++) {
+            const p = particleData[i];
+            p.angle += p.orbitSpeed * scale;
+            p.r -= p.driftSpeed * scale;
+            
+            if (p.r < horizonRadius) {
+                p.r = diskOuterRad - (Math.random() * 20);
+                p.angle = Math.random() * Math.PI * 2;
+            }
+
+            updateColor(i, p.r, colAttr); 
+            posAttr.array[i * 3] = p.r * Math.cos(p.angle);
+            posAttr.array[i * 3 + 2] = p.r * Math.sin(p.angle);
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+
+        // Planets Orbit
+        planets.forEach((p, idx) => {
+            if(window.planetsVisible) {
+                p.angle += p.speed * scale * 0.1;
+                p.mesh.position.set(p.distance * Math.cos(p.angle), 0, p.distance * Math.sin(p.angle));
+
+                // Project nametag to screen
+                const screenPos = p.mesh.position.clone().project(camera);
+                const tag = nametags[idx].el;
+                tag.style.left = `${(screenPos.x * .5 + .5) * window.innerWidth}px`;
+                tag.style.top = `${(-(screenPos.y * .5) + .5) * window.innerHeight - 10}px`;
+                tag.style.opacity = screenPos.z < 1 ? 1 : 0;
+            }
+        });
+
+        // Camera Tracking Logic
+        if (targetPlanet) {
+            const pPos = targetPlanet.mesh.position;
+            const targetCamPos = pPos.clone().add(new THREE.Vector3(25, 12, 25)); // View offset
+            camera.position.lerp(targetCamPos, 0.05);
+            controls.target.lerp(pPos, 0.05);
+        } else {
+            controls.target.lerp(new THREE.Vector3(0,0,0), 0.02);
+        }
+
+        controls.update(); 
+        renderer.render(scene, camera);
+    }
+
+    animate();
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
+</html>
